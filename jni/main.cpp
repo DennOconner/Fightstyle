@@ -29,6 +29,9 @@ static void Log(const char* fmt, ...) {
     }
 }
 
+static int g_evBudget = 80;   // batasi jumlah baris log kejadian
+#define EV(...) do { if (g_evBudget > 0) { g_evBudget--; Log(__VA_ARGS__); } } while (0)
+
 typedef int32_t (*MeleeJustDown_t)(void*);
 typedef bool    (*GetMelee_t)(void*);
 
@@ -47,10 +50,13 @@ static int64_t NowMs() {
 }
 
 static int32_t Hook_MeleeAttackJustDown(void* self) {
+    static bool first = true;
+    if (first) { first = false; EV("[hook terpanggil pertama kali]"); }
     int32_t r = Orig_MeleeAttackJustDown ? Orig_MeleeAttackJustDown(self) : 0;
     int64_t now = NowMs();
 
     if (r != 0) {                 // tap asli dari pemain: mulai sesi, lewatkan apa adanya
+        EV("[tap asli] r=%d held=%d", r, g_GetMeleeAttack && self ? (int)g_GetMeleeAttack(self) : -1);
         g_lastVal = r;
         g_lastTap = now;
         g_session = true;
@@ -58,12 +64,15 @@ static int32_t Hook_MeleeAttackJustDown(void* self) {
     }
     if (!g_session || !self || !g_GetMeleeAttack) return 0;
 
-    if (!g_GetMeleeAttack(self)) { // tombol dilepas: sesi selesai
+    bool held = g_GetMeleeAttack(self);
+    if (!held) {                  // tombol dilepas: sesi selesai
+        EV("[sesi berakhir] held=0 (selang %lld ms sejak tap)", (long long)(now - g_lastTap));
         g_session = false;
         return 0;
     }
     if (now - g_lastTap >= g_intervalMs) {   // tombol masih ditahan: suntik tap
         g_lastTap = now;
+        EV("[suntik] val=%d", (int)(g_lastVal ? g_lastVal : 1));
         return g_lastVal ? g_lastVal : 1;
     }
     return 0;

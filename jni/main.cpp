@@ -1,5 +1,5 @@
 // AutoPunch: tahan tombol pukul = tap otomatis (combo fight style jalan sendiri).
-// Hook CPad::MeleeAttackJustDown; pakai CPad::GetMeleeAttack untuk cek "sedang ditahan".
+// Hook CPad::MeleeAttackJustDown; sinyalnya dibentuk jadi denyut selama tombol ditahan.
 #include <android/log.h>
 #include <time.h>
 #include <stdint.h>
@@ -33,15 +33,15 @@ static int g_evBudget = 80;   // batasi jumlah baris log kejadian
 #define EV(...) do { if (g_evBudget > 0) { g_evBudget--; Log(__VA_ARGS__); } } while (0)
 
 typedef int32_t (*MeleeJustDown_t)(void*);
-typedef bool    (*GetMelee_t)(void*);
 
 static MeleeJustDown_t Orig_MeleeAttackJustDown = nullptr;
-static GetMelee_t      g_GetMeleeAttack         = nullptr;
 
-static volatile bool    g_session  = false;   // mulai setelah tap asli, berakhir saat tombol dilepas
-static volatile int64_t g_lastTap  = 0;
-static volatile int32_t g_lastVal  = 1;
-static int              g_intervalMs = 150;
+static bool             g_down       = false;  // tombol sedang ditahan (menurut game)
+static int64_t          g_downStart  = 0;
+static bool             g_lastHigh   = true;
+static int              g_pulses     = 0;
+static int              g_intervalMs = 160;    // periode satu "tap" penuh
+static int              g_highMs     = 70;     // lama sinyal menyala per tap
 
 static int64_t NowMs() {
     timespec ts;
@@ -49,33 +49,33 @@ static int64_t NowMs() {
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+// Game mengembalikan nilai != 0 di SETIAP frame saat tombol ditahan, jadi combo tidak
+// pernah jalan. Kita bentuk sinyal jadi denyut: nyala g_highMs, mati sisanya, diulang.
 static int32_t Hook_MeleeAttackJustDown(void* self) {
     static bool first = true;
     if (first) { first = false; EV("[hook terpanggil pertama kali]"); }
+
     int32_t r = Orig_MeleeAttackJustDown ? Orig_MeleeAttackJustDown(self) : 0;
     int64_t now = NowMs();
 
-    if (r != 0) {                 // tap asli dari pemain: mulai sesi, lewatkan apa adanya
-        EV("[tap asli] r=%d held=%d", r, g_GetMeleeAttack && self ? (int)g_GetMeleeAttack(self) : -1);
-        g_lastVal = r;
-        g_lastTap = now;
-        g_session = true;
-        return r;
-    }
-    if (!g_session || !self || !g_GetMeleeAttack) return 0;
-
-    bool held = g_GetMeleeAttack(self);
-    if (!held) {                  // tombol dilepas: sesi selesai
-        EV("[sesi berakhir] held=0 (selang %lld ms sejak tap)", (long long)(now - g_lastTap));
-        g_session = false;
+    if (r == 0) {                          // tombol tidak ditahan
+        if (g_down) EV("[lepas] total denyut=%d", g_pulses);
+        g_down = false;
         return 0;
     }
-    if (now - g_lastTap >= g_intervalMs) {   // tombol masih ditahan: suntik tap
-        g_lastTap = now;
-        EV("[suntik] val=%d", (int)(g_lastVal ? g_lastVal : 1));
-        return g_lastVal ? g_lastVal : 1;
+    if (!g_down) {                         // penekanan baru: lewatkan apa adanya
+        g_down = true;
+        g_downStart = now;
+        g_lastHigh = true;
+        g_pulses = 1;
+        EV("[tekan] r=%d", r);
+        return r;
     }
-    return 0;
+    int64_t t = now - g_downStart;
+    bool high = (t % g_intervalMs) < g_highMs;
+    if (high && !g_lastHigh) { g_pulses++; EV("[denyut %d] t=%lld ms", g_pulses, (long long)t); }
+    g_lastHigh = high;
+    return high ? r : 0;
 }
 
 static void* Sym(void* h, const char* name) {
@@ -84,14 +84,16 @@ static void* Sym(void* h, const char* name) {
     return p;
 }
 
-static void LoadInterval() {      // opsional: file autopunch_ms.txt berisi angka milidetik
+static void LoadInterval() {      // opsional: autopunch_ms.txt berisi angka (60-500)
     char p[600];
     snprintf(p, sizeof(p), "%s/autopunch_ms.txt", g_dir);
     FILE* f = fopen(p, "r");
-    if (!f) return;
-    int v = 0;
-    if (fscanf(f, "%d", &v) == 1 && v >= 60 && v <= 500) g_intervalMs = v;
-    fclose(f);
+    if (f) {
+        int v = 0;
+        if (fscanf(f, "%d", &v) == 1 && v >= 60 && v <= 500) g_intervalMs = v;
+        fclose(f);
+    }
+    g_highMs = g_intervalMs / 2 < 70 ? g_intervalMs / 2 : 70;
 }
 
 ON_MOD_LOAD() {
@@ -99,14 +101,13 @@ ON_MOD_LOAD() {
     snprintf(g_logPath, sizeof(g_logPath), "%s/AutoPunch.log", g_dir);
     Log("=== AutoPunch mulai ===");
     LoadInterval();
-    Log("interval=%d ms", g_intervalMs);
+    Log("interval=%d ms, nyala=%d ms", g_intervalMs, g_highMs);
 
     void* h = aml->GetLibHandle("libGTASA.so");
     if (!h) { Log("libGTASA.so tidak ditemukan"); return; }
 
     void* justDown = Sym(h, "_ZN4CPad19MeleeAttackJustDownEv");
-    g_GetMeleeAttack = (GetMelee_t)Sym(h, "_ZN4CPad14GetMeleeAttackEv");
-    if (!justDown || !g_GetMeleeAttack) {
+    if (!justDown) {
         Log("Simbol tidak ketemu, mod tidak aktif");
         return;
     }

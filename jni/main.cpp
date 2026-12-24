@@ -29,7 +29,7 @@ static void Log(const char* fmt, ...) {
     }
 }
 
-static int g_evBudget = 80;   // batasi jumlah baris log kejadian
+static int g_evBudget = 150;   // batasi jumlah baris log kejadian
 #define EV(...) do { if (g_evBudget > 0) { g_evBudget--; Log(__VA_ARGS__); } } while (0)
 
 typedef int32_t (*MeleeJustDown_t)(void*);
@@ -40,6 +40,8 @@ static bool             g_down       = false;  // tombol sedang ditahan (menurut
 static int64_t          g_downStart  = 0;
 static bool             g_lastHigh   = true;
 static int              g_pulses     = 0;
+static unsigned         g_calls      = 0;
+static unsigned         g_nonzero    = 0;
 static int              g_intervalMs = 160;    // periode satu "tap" penuh
 static int              g_highMs     = 70;     // lama sinyal menyala per tap
 
@@ -57,6 +59,11 @@ static int32_t Hook_MeleeAttackJustDown(void* self) {
 
     int32_t r = Orig_MeleeAttackJustDown ? Orig_MeleeAttackJustDown(self) : 0;
     int64_t now = NowMs();
+
+    g_calls++;
+    if (r != 0) g_nonzero++;
+    if (g_calls <= 5 || g_calls % 300 == 0)
+        EV("[ringkas] panggilan=%u tidak_nol=%u r_sekarang=%d", g_calls, g_nonzero, r);
 
     if (r == 0) {                          // tombol tidak ditahan
         if (g_down) EV("[lepas] total denyut=%d", g_pulses);

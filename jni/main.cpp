@@ -42,8 +42,8 @@ static bool             g_lastHigh   = true;
 static int              g_pulses     = 0;
 static unsigned         g_calls      = 0;
 static unsigned         g_nonzero    = 0;
-static int              g_intervalMs = 160;    // periode satu "tap" penuh
-static int              g_highMs     = 70;     // lama sinyal menyala per tap
+static int              g_intervalMs = 200;    // periode satu "tap" penuh
+static int              g_highMs     = 90;     // lama sinyal menyala per tap
 
 static int64_t NowMs() {
     timespec ts;
@@ -91,16 +91,20 @@ static void* Sym(void* h, const char* name) {
     return p;
 }
 
-static void LoadInterval() {      // opsional: autopunch_ms.txt berisi angka (60-500)
+static void LoadInterval() {      // opsional: autopunch_ms.txt berisi "periode" dan (opsional) "nyala", dalam ms
     char p[600];
     snprintf(p, sizeof(p), "%s/autopunch_ms.txt", g_dir);
+    int period = 0, high = 0;
     FILE* f = fopen(p, "r");
     if (f) {
-        int v = 0;
-        if (fscanf(f, "%d", &v) == 1 && v >= 60 && v <= 500) g_intervalMs = v;
+        int n = fscanf(f, "%d %d", &period, &high);
         fclose(f);
+        if (n >= 1 && period >= 60 && period <= 600) g_intervalMs = period;
+        if (n >= 2 && high >= 20 && high < g_intervalMs) g_highMs = high;
+        else g_highMs = g_intervalMs / 2 < 90 ? g_intervalMs / 2 : 90;
+    } else {
+        g_highMs = g_intervalMs / 2 < 90 ? g_intervalMs / 2 : 90;
     }
-    g_highMs = g_intervalMs / 2 < 70 ? g_intervalMs / 2 : 70;
 }
 
 ON_MOD_LOAD() {

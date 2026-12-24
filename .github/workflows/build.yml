@@ -1,0 +1,49 @@
+name: Build AutoPunch arm64-v8a
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r25c
+          add-to-path: true
+
+      - name: Fetch AML headers
+        run: |
+          git clone --depth 1 https://github.com/RusJJ/AndroidModLoader "$RUNNER_TEMP/aml-src"
+          H=$(find "$RUNNER_TEMP/aml-src" -name amlmod.h | head -n 1)
+          if [ -z "$H" ]; then
+            echo "amlmod.h tidak ketemu"
+            exit 1
+          fi
+          echo "AML_INC=$(dirname "$(dirname "$H")")" >> $GITHUB_ENV
+
+      - name: Build with ndk-build
+        run: |
+          ANDROID_MK=$(find . -name Android.mk -path '*/jni/*' | head -n 1)
+          if [ -z "$ANDROID_MK" ]; then
+            echo "Android.mk tidak ketemu"
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$(dirname "$ANDROID_MK")")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          cd "$PROJECT_DIR"
+          ndk-build APP_ABI=arm64-v8a -j$(nproc)
+
+      - name: Upload built .so artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libautopunch-arm64-v8a
+          path: ${{ env.PROJECT_DIR }}/libs/arm64-v8a/libautopunch.so
+          if-no-files-found: error
